@@ -1,0 +1,6 @@
+{
+  "name": "PlanLine",
+  "description": "Architectural PDF takeoff, measurement, 3D isometric section assembly, and callout linking workstation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

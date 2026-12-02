@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build Windows .exe",
+      "type": "npm",
+      "script": "build:win",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Build Windows Portable .exe",
+      "type": "npm",
+      "script": "build:win:portable",
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Preview Desktop App (Electron)",
+      "type": "npm",
+      "script": "electron:start",
+      "problemMatcher": []
+    },
+    {
+      "label": "Start Web Dev Server",
+      "type": "npm",
+      "script": "dev",
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}
