@@ -1,6 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
-import { Download } from 'lucide-react';
+import {
+  Box,
+  Crosshair,
+  Download,
+  ExternalLink,
+  Eye,
+  FolderPlus,
+  Hand,
+  Layers,
+  Link2,
+  Maximize2,
+  MousePointer,
+  PenTool,
+  Ruler,
+  Scissors,
+  Search,
+  Square,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   CalloutFormatConfig,
   CalloutLink,
@@ -34,11 +53,14 @@ import {
   inferReferringPatternFromExample,
   scanAndBuildCalloutLinks,
 } from './utils/calloutEngine';
-import { LeftSidebar } from './components/LeftSidebar';
+import { SearchResultItem } from './utils/searchEngine';
+import { LeftSidebar, SidebarTab } from './components/LeftSidebar';
 import { PdfCanvasWorkspace } from './components/PdfCanvasWorkspace';
 import { PagesSplitView } from './components/PagesSplitView';
 import { Isometric3DView } from './components/Isometric3DView';
 import { CalloutLinkerView } from './components/CalloutLinkerView';
+import { GlobalSearchBar } from './components/GlobalSearchBar';
+import { ContextMenu, ContextMenuSection } from './components/ContextMenu';
 
 function triggerDownload(bytes: Uint8Array, filename: string) {
   const copy = new Uint8Array(bytes.byteLength);
@@ -87,6 +109,24 @@ export default function App() {
   const [showExportModal, setShowExportModal] = useState(false);
   const [includeScheduleSheet, setIncludeScheduleSheet] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
+
+  // Everpresent search + Right-click context menu state
+  const [searchOpenSignal, setSearchOpenSignal] = useState(0);
+  const [searchInitialQuery, setSearchInitialQuery] = useState<string | undefined>(undefined);
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('processes');
+  const [fitSignal, setFitSignal] = useState(0);
+  const [finishDraftSignal, setFinishDraftSignal] = useState(0);
+  const [cancelDraftSignal, setCancelDraftSignal] = useState(0);
+  const [draftPointCount, setDraftPointCount] = useState(0);
+  const [contextMenuState, setContextMenuState] = useState<{
+    x: number;
+    y: number;
+    measurementId: string | null;
+    processId: string | null;
+    calloutId: string | null;
+    inCanvas: boolean;
+    selectedText: string;
+  } | null>(null);
 
   // Quiet transient notification banner
   const [notice, setNotice] = useState<string | null>(null);
@@ -532,8 +572,378 @@ export default function App() {
     }
   };
 
+  // Search Result Selection Handler
+  const handleSelectSearchResult = useCallback(
+    (item: SearchResultItem) => {
+      if (item.kind === 'section-3d') {
+        setActiveTab('isometric');
+        return;
+      }
+      if (item.kind === 'process' && item.processId) {
+        setActiveProcessId(item.processId);
+        const proc = project?.processes.find((p) => p.id === item.processId);
+        setSidebarTab('processes');
+        setActiveTab('drafting');
+        if (proc) {
+          setActiveTool(
+            proc.defaultMode === 'length' ? 'measure-length' : 'measure-area',
+          );
+        }
+        return;
+      }
+      if (item.pageId) {
+        setActivePageId(item.pageId);
+      }
+      if (item.measurementId) {
+        setSelectedMeasurementId(item.measurementId);
+        setSidebarTab('takeoff');
+      }
+      if (item.rect) {
+        setFocusRect(item.rect);
+      } else {
+        setFocusRect(null);
+      }
+      setActiveTab('drafting');
+    },
+    [project],
+  );
+
+  // Open Search programmatically (from Right-Click Context Menu)
+  const triggerSearch = useCallback((prefill?: string) => {
+    setSearchInitialQuery(prefill);
+    setSearchOpenSignal((n) => n + 1);
+  }, []);
+
+  // Global Right-Click Context Menu Builder (functions available in 2 places: visible UI + rclick menu)
+  const handleGlobalContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    // Allow native spellcheck/copy-paste inside text inputs & textareas
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
+
+    e.preventDefault();
+    const measEl = target.closest('[data-context-measurement-id]') as HTMLElement | null;
+    const procEl = target.closest('[data-context-process-id]') as HTMLElement | null;
+    const calloutEl = target.closest('[data-context-callout-id]') as HTMLElement | null;
+    const canvasEl = target.closest('[data-context-canvas="true"]');
+    const selectedText = window.getSelection()?.toString().trim() ?? '';
+
+    const measurementId = measEl?.dataset.contextMeasurementId ?? null;
+    if (measurementId) {
+      setSelectedMeasurementId(measurementId);
+    }
+
+    setContextMenuState({
+      x: e.clientX,
+      y: e.clientY,
+      measurementId,
+      processId: procEl?.dataset.contextProcessId ?? null,
+      calloutId: calloutEl?.dataset.contextCalloutId ?? null,
+      inCanvas: Boolean(canvasEl),
+      selectedText,
+    });
+  };
+
+  const contextMenuSections = useMemo((): ContextMenuSection[] => {
+    if (!contextMenuState || !project) return [];
+    const sections: ContextMenuSection[] = [];
+
+    // 1. Everpresent Search Section (always at the top of rclick menu)
+    const searchItems = [
+      {
+        id: 'ctx-search-all',
+        label: 'Search PDF, Takeoff & Notes...',
+        shortcut: 'Ctrl+F',
+        icon: Search,
+        onSelect: () => triggerSearch(undefined),
+      },
+    ];
+    if (contextMenuState.selectedText) {
+      const snippet = contextMenuState.selectedText.slice(0, 24);
+      searchItems.push({
+        id: 'ctx-search-selection',
+        label: `Search for "${snippet}"`,
+        shortcut: '',
+        icon: Search,
+        onSelect: () => triggerSearch(contextMenuState.selectedText),
+      });
+    }
+    sections.push({ items: searchItems });
+
+    // 2. Contextual Target Actions (Measurement / Callout / Process)
+    if (contextMenuState.measurementId) {
+      const m = project.measurements.find((x) => x.id === contextMenuState.measurementId);
+      const proc = project.processes.find((p) => p.id === m?.processId);
+      if (m) {
+        sections.push({
+          title: `Measurement · ${proc?.name ?? 'Item'}`,
+          items: [
+            {
+              id: 'ctx-meas-specs',
+              label: 'Edit Specs & Notes',
+              icon: Ruler,
+              onSelect: () => {
+                setActivePageId(m.pageId);
+                setSelectedMeasurementId(m.id);
+                setSidebarTab('takeoff');
+                setActiveTab('drafting');
+              },
+            },
+            {
+              id: 'ctx-meas-focus',
+              label: 'Zoom to Measurement',
+              icon: Maximize2,
+              onSelect: () => {
+                setActivePageId(m.pageId);
+                const xs = m.points.map((p) => p.x);
+                const ys = m.points.map((p) => p.y);
+                setFocusRect({
+                  x: Math.min(...xs) - 30,
+                  y: Math.min(...ys) - 30,
+                  width: Math.max(80, Math.max(...xs) - Math.min(...xs) + 60),
+                  height: Math.max(80, Math.max(...ys) - Math.min(...ys) + 60),
+                });
+                setActiveTab('drafting');
+              },
+            },
+            {
+              id: 'ctx-meas-delete',
+              label: 'Delete Measurement',
+              icon: Trash2,
+              danger: true,
+              onSelect: () => {
+                setProject((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        measurements: prev.measurements.filter((x) => x.id !== m.id),
+                      }
+                    : prev,
+                );
+                if (selectedMeasurementId === m.id) setSelectedMeasurementId(null);
+              },
+            },
+          ],
+        });
+      }
+    }
+
+    if (contextMenuState.calloutId) {
+      const link = project.calloutLinks.find((l) => l.id === contextMenuState.calloutId);
+      if (link) {
+        sections.push({
+          title: `Callout · ${link.sourceText}`,
+          items: [
+            {
+              id: 'ctx-callout-jump',
+              label: `Jump to ${link.detailId}/${link.sheetId}`,
+              icon: ExternalLink,
+              onSelect: () => handleJumpToCallout(link),
+            },
+            {
+              id: 'ctx-callout-search',
+              label: `Search for "${link.sourceText}"`,
+              icon: Search,
+              onSelect: () => triggerSearch(link.sourceText),
+            },
+          ],
+        });
+      }
+    }
+
+    if (contextMenuState.processId) {
+      const proc = project.processes.find((p) => p.id === contextMenuState.processId);
+      if (proc) {
+        sections.push({
+          title: `Process · ${proc.name}`,
+          items: [
+            {
+              id: 'ctx-proc-use',
+              label: 'Measure with This Process',
+              icon: proc.defaultMode === 'length' ? Ruler : PenTool,
+              onSelect: () => {
+                setActiveProcessId(proc.id);
+                setActiveTool(
+                  proc.defaultMode === 'length' ? 'measure-length' : 'measure-area',
+                );
+              },
+            },
+            {
+              id: 'ctx-proc-vis',
+              label: proc.visible ? 'Hide Process on Plan & 3D' : 'Show Process on Plan & 3D',
+              icon: Eye,
+              onSelect: () => {
+                setProject((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        processes: prev.processes.map((p) =>
+                          p.id === proc.id ? { ...p, visible: !p.visible } : p,
+                        ),
+                      }
+                    : prev,
+                );
+              },
+            },
+          ],
+        });
+      }
+    }
+
+    // 3. Drafting Tools (available in Toolbar AND Right-Click Menu)
+    if (activeTab === 'drafting') {
+      if (draftPointCount >= 2) {
+        sections.push({
+          title: 'Active Drawing',
+          items: [
+            {
+              id: 'ctx-finish-draft',
+              label: `Finish Measurement (${draftPointCount} pts)`,
+              shortcut: 'Enter',
+              icon: PenTool,
+              onSelect: () => setFinishDraftSignal((n) => n + 1),
+            },
+            {
+              id: 'ctx-cancel-draft',
+              label: 'Cancel Drawing',
+              shortcut: 'Esc',
+              icon: Trash2,
+              onSelect: () => setCancelDraftSignal((n) => n + 1),
+            },
+          ],
+        });
+      }
+
+      sections.push({
+        title: 'Drafting Tools',
+        items: [
+          {
+            id: 'ctx-tool-select',
+            label: 'Select / Inspect',
+            icon: MousePointer,
+            onSelect: () => setActiveTool('select'),
+          },
+          {
+            id: 'ctx-tool-pan',
+            label: 'Pan Canvas',
+            icon: Hand,
+            onSelect: () => setActiveTool('pan'),
+          },
+          {
+            id: 'ctx-tool-len',
+            label: 'Measure Length',
+            icon: Ruler,
+            onSelect: () => setActiveTool('measure-length'),
+          },
+          {
+            id: 'ctx-tool-area',
+            label: 'Measure Area',
+            icon: PenTool,
+            onSelect: () => setActiveTool('measure-area'),
+          },
+          {
+            id: 'ctx-tool-sz',
+            label: 'Assign Scale Zone',
+            icon: Square,
+            onSelect: () => setActiveTool('scale-zone'),
+          },
+          {
+            id: 'ctx-tool-cal',
+            label: 'Calibrate Scale',
+            icon: Crosshair,
+            onSelect: () => setActiveTool('calibrate'),
+          },
+          {
+            id: 'ctx-tool-reg',
+            label: 'Draw Region',
+            icon: Layers,
+            onSelect: () => setActiveTool('region'),
+          },
+          {
+            id: 'ctx-tool-sec',
+            label: 'Draw 3D Section Cut',
+            icon: Scissors,
+            onSelect: () => setActiveTool('section-cut'),
+          },
+          {
+            id: 'ctx-fit-screen',
+            label: 'Fit Page to Screen',
+            icon: Maximize2,
+            onSelect: () => setFitSignal((n) => n + 1),
+          },
+        ],
+      });
+    }
+
+    // 4. Workspace Views & File Actions (2nd place alongside Top Bar / Toolbar)
+    sections.push({
+      title: 'Workspace & File',
+      items: [
+        {
+          id: 'ctx-view-drafting',
+          label: 'Switch to Drafting',
+          icon: Ruler,
+          onSelect: () => setActiveTab('drafting'),
+        },
+        {
+          id: 'ctx-view-pages',
+          label: 'Switch to Pages & Split',
+          icon: Scissors,
+          onSelect: () => setActiveTab('pages'),
+        },
+        {
+          id: 'ctx-view-iso',
+          label: 'Switch to Isometric 3D',
+          icon: Box,
+          onSelect: () => setActiveTab('isometric'),
+        },
+        {
+          id: 'ctx-view-callouts',
+          label: 'Switch to Callouts',
+          icon: Link2,
+          onSelect: () => setActiveTab('callouts'),
+        },
+        {
+          id: 'ctx-open-pdf',
+          label: 'Open PDF...',
+          icon: Upload,
+          onSelect: () => openFileInputRef.current?.click(),
+        },
+        {
+          id: 'ctx-join-pdf',
+          label: 'Join Another PDF...',
+          icon: FolderPlus,
+          onSelect: () => joinFileInputRef.current?.click(),
+        },
+        {
+          id: 'ctx-export-pdf',
+          label: 'Export Annotated PDF...',
+          icon: Download,
+          onSelect: () => setShowExportModal(true),
+        },
+      ],
+    });
+
+    return sections;
+  }, [
+    contextMenuState,
+    project,
+    activeTab,
+    draftPointCount,
+    selectedMeasurementId,
+    triggerSearch,
+  ]);
+
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-50 text-slate-900">
+    <div
+      onContextMenu={handleGlobalContextMenu}
+      className="h-screen w-screen flex flex-col overflow-hidden bg-slate-50 text-slate-900"
+    >
       {/* Hidden File Inputs */}
       <input
         ref={openFileInputRef}
@@ -599,11 +1009,22 @@ export default function App() {
         </div>
       </header>
 
+      {/* Everpresent Search Bar (Visible across all workspace tabs + triggered from Right-Click Menu) */}
+      <GlobalSearchBar
+        project={project}
+        textByPageId={textByPageId}
+        externalOpenSignal={searchOpenSignal}
+        externalInitialQuery={searchInitialQuery}
+        onSelectResult={handleSelectSearchResult}
+      />
+
       {/* Main Workspace Viewport */}
       <main className="flex-1 flex min-h-0 overflow-hidden relative">
         {activeTab === 'drafting' && project && (
           <>
             <LeftSidebar
+              sidebarTab={sidebarTab}
+              onSidebarTabChange={setSidebarTab}
               pages={project.pages}
               activePage={activePage}
               categories={project.categories}
@@ -852,6 +1273,10 @@ export default function App() {
                     : prev,
                 );
               }}
+              fitSignal={fitSignal}
+              finishDraftSignal={finishDraftSignal}
+              cancelDraftSignal={cancelDraftSignal}
+              onDraftCountChange={setDraftPointCount}
             />
           </>
         )}
@@ -1175,6 +1600,16 @@ export default function App() {
           <div className="fixed bottom-4 right-4 z-50 px-3.5 py-2 bg-slate-900 text-white text-xs font-medium rounded-lg shadow-lg">
             {notice}
           </div>
+        )}
+
+        {/* Global Right-Click Context Menu */}
+        {contextMenuState && (
+          <ContextMenu
+            x={contextMenuState.x}
+            y={contextMenuState.y}
+            sections={contextMenuSections}
+            onClose={() => setContextMenuState(null)}
+          />
         )}
       </main>
     </div>

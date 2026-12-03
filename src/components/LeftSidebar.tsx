@@ -48,9 +48,11 @@ interface LeftSidebarProps {
   onUpdateScaleZoneScale: (id: string, scaleId: string) => void;
   onStartDrawRegion: () => void;
   onStartDrawScaleZone: () => void;
+  sidebarTab?: SidebarTab;
+  onSidebarTabChange?: (tab: SidebarTab) => void;
 }
 
-type SidebarTab = 'processes' | 'takeoff' | 'scales';
+export type SidebarTab = 'processes' | 'takeoff' | 'scales';
 
 const PALETTE = ['#2563EB', '#0891B2', '#0D9488', '#D97706', '#DC2626', '#7C3AED', '#4F46E5'];
 
@@ -78,8 +80,15 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onUpdateScaleZoneScale,
   onStartDrawRegion,
   onStartDrawScaleZone,
+  sidebarTab,
+  onSidebarTabChange,
 }) => {
-  const [tab, setTab] = useState<SidebarTab>('processes');
+  const [internalTab, setInternalTab] = useState<SidebarTab>('processes');
+  const tab = sidebarTab ?? internalTab;
+  const setTab = (next: SidebarTab) => {
+    setInternalTab(next);
+    onSidebarTabChange?.(next);
+  };
   const [groupBy, setGroupBy] = useState<'process' | 'region'>('process');
   const [filterRegionId, setFilterRegionId] = useState<string>('all');
 
@@ -396,6 +405,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         return (
                           <div
                             key={proc.id}
+                            data-context-process-id={proc.id}
                             onClick={() => onSelectProcess(proc.id)}
                             className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border cursor-pointer transition-colors ${
                               isActive
@@ -545,6 +555,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       return (
                         <div
                           key={meas.id}
+                          data-context-measurement-id={meas.id}
                           onClick={() => onSelectMeasurement(meas.id)}
                           className={`px-3 py-2 cursor-pointer transition-colors ${
                             isSel ? 'bg-blue-50/80' : 'hover:bg-slate-50'

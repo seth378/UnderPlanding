@@ -80,6 +80,10 @@ interface PdfCanvasWorkspaceProps {
   onResetSample: () => void;
   onPageChange: (pageId: string) => void;
   onUpdatePageScale: (pageId: string, scaleId: string) => void;
+  fitSignal?: number;
+  finishDraftSignal?: number;
+  cancelDraftSignal?: number;
+  onDraftCountChange?: (count: number) => void;
 }
 
 export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
@@ -115,6 +119,10 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
   onResetSample,
   onPageChange,
   onUpdatePageScale,
+  fitSignal,
+  finishDraftSignal,
+  cancelDraftSignal,
+  onDraftCountChange,
 }) => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -259,6 +267,30 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
     },
     [activeTool, onAddMeasurement, regions.length],
   );
+
+  useEffect(() => {
+    onDraftCountChange?.(draftPoints.length);
+  }, [draftPoints.length, onDraftCountChange]);
+
+  useEffect(() => {
+    if (fitSignal && fitSignal > 0) {
+      handleFitToViewport();
+    }
+  }, [fitSignal, handleFitToViewport]);
+
+  useEffect(() => {
+    if (finishDraftSignal && finishDraftSignal > 0 && draftPoints.length >= 2) {
+      commitDraft(draftPoints);
+    }
+  }, [finishDraftSignal, draftPoints, commitDraft]);
+
+  useEffect(() => {
+    if (cancelDraftSignal && cancelDraftSignal > 0) {
+      setDraftPoints([]);
+      setDragBoxStart(null);
+      setDragBoxEnd(null);
+    }
+  }, [cancelDraftSignal]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -702,6 +734,7 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
       <div
         ref={viewportRef}
         data-canvas-bg="true"
+        data-context-canvas="true"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -807,6 +840,7 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
               {pageCallouts.map((link) => (
                 <g
                   key={link.id}
+                  data-context-callout-id={link.id}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (activeTool === 'select' || activeTool === 'pan') {
@@ -895,6 +929,7 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
                 return (
                   <g
                     key={m.id}
+                    data-context-measurement-id={m.id}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (activeTool === 'select') {
